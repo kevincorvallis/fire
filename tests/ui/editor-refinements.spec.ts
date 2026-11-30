@@ -102,7 +102,7 @@ test("advanced controls, webcam defaults and captions have consistent layouts", 
 	await expect(page.getByRole("button", { name: "Use custom", exact: true })).toBeVisible();
 });
 
-test("populated project and preset popovers fit long names and dismiss outside", async ({
+test("populated project dashboard, export and crop popovers fit long names and dismiss outside", async ({
 	page,
 }) => {
 	test.setTimeout(60000);
@@ -124,29 +124,18 @@ test("populated project and preset popovers fit long names and dismiss outside",
 		});
 	});
 	await page.getByRole("button", { name: "Home", exact: true }).click();
-	const projects = page.getByRole("dialog", { name: "Projects", exact: true });
-	await expect(projects.getByRole("button", { name: /A very long project name/ })).toHaveCount(5);
+	const projects = page.getByRole("dialog", { name: "Projects dashboard", exact: true });
+	await expect(
+		projects.getByRole("list", { name: "Your projects" }).locator("li > button"),
+	).toHaveCount(5);
 	await expectButtonsFit(projects);
 	await page.screenshot({
 		path: "test-results/editor-projects-populated.png",
 		animations: "disabled",
 	});
-	await clickOutside(page);
+	await page.keyboard.press("Escape");
 	await expect(projects).toHaveCount(0);
-	await page.getByRole("button", { name: "Open presets", exact: true }).click();
-	const presets = page.getByRole("dialog", { name: "Presets", exact: true });
-	await presets
-		.getByRole("textbox", { name: "Preset name" })
-		.fill("A very long saved preset name that must not push its delete button out");
-	await presets.getByRole("button", { name: "Save", exact: true }).click();
-	await expect(presets.getByRole("button", { name: /Delete preset/ })).toBeVisible();
-	await expectButtonsFit(presets);
-	await page.screenshot({
-		path: "test-results/editor-presets-populated.png",
-		animations: "disabled",
-	});
-	await clickOutside(page);
-	await expect(presets).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Open presets", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "Export", exact: true }).click();
 	await expect(page.getByRole("grid", { name: "Format", exact: true })).toBeVisible();
 	await clickOutside(page);

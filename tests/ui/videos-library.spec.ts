@@ -224,19 +224,30 @@ test("dashboard project list scrolls vertically with long names", async ({ page 
 test("HUD source controls have no default gray fill or outline", async ({ page }) => {
 	await installDesktopBridge(page);
 	await installDesktopBridgeOverrides(page, () => {
-		window.electronAPI.getSources = async () => [
-			{ id: "screen:1:0", name: "Built-in Display", thumbnail: "", display_id: "1" },
-			{ id: "window:2:0", name: "Another Window", thumbnail: "", display_id: "" },
-		];
+		window.electronAPI.pickCaptureTarget = async () => {
+			document.documentElement.dataset.pickerCalls = "1";
+			return {
+				success: true,
+				source: { id: "window:2:0", name: "Another Window" },
+			};
+		};
 	});
 	await page.goto("/?windowType=hud-overlay");
-	const source = page.getByRole("button", { name: "Built-in Display", exact: true });
-	expect(await source.evaluate((node) => getComputedStyle(node).borderWidth)).toBe("0px");
+	const source = page.getByRole("button", { name: "Choose recording source", exact: true });
+	const style = await source.evaluate((node) => {
+		const computed = getComputedStyle(node);
+		return {
+			borderWidth: computed.borderWidth,
+			backgroundColor: computed.backgroundColor,
+			outlineStyle: computed.outlineStyle,
+			outlineWidth: computed.outlineWidth,
+		};
+	});
+	expect(style.borderWidth).toBe("0px");
+	expect(style.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+	expect(style.outlineStyle === "none" || style.outlineWidth === "0px").toBe(true);
 	await source.click();
-	const row = page.locator(".source-selector-item").filter({ hasText: "Another Window" });
-	await expect(row).toBeVisible();
-	await page.mouse.move(1, 1);
-	await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+	await expect(page.locator("html")).toHaveAttribute("data-picker-calls", "1");
 });
 
 test("Clips shows original filenames and truncates long names beside real still previews", async ({

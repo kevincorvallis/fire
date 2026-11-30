@@ -125,7 +125,8 @@ test("home dashboard searches, sorts, opens projects and returns to the editor",
 	).toBeVisible();
 	await page.keyboard.press("Escape");
 	await home.getByRole("button", { name: "Home", exact: true }).click();
-	await expect(home.locator('[aria-label="Local profile"]')).toHaveCount(3);
+	// The rebrand removed the account avatar from project cards.
+	await expect(home.locator('[aria-label="Local profile"]')).toHaveCount(0);
 
 	await home.getByRole("button", { name: "Options for App walkthrough", exact: true }).click();
 	await expect(page.getByRole("menuitem", { name: "No folder", exact: true })).toHaveCount(0);
@@ -407,37 +408,15 @@ test("dashboard supports creation sort, independent folders, shared settings and
 	expect(
 		membership.every((folder: { paths: string[] }) => folder.paths.includes("/old.recordly")),
 	).toBe(true);
+	// Captions keep a fixed 48px row after the account avatar was removed.
 	const heights = await home
 		.getByRole("list", { name: "Your projects" })
-		.locator("li")
-		.evaluateAll((cards) =>
-			cards.map((card) => [
-				card.querySelector('[aria-label="Local profile"]')!.getBoundingClientRect().height,
-				card.querySelector("[data-project-caption]")!.getBoundingClientRect().height,
-			]),
-		);
-	for (const [avatar, caption] of heights) {
-		expect(avatar).toBe(caption);
-		expect(avatar).toBe(48);
-	}
-	const spacing = await home
 		.locator("[data-project-caption]")
-		.first()
-		.evaluate((element) => {
-			const caption = element.getBoundingClientRect();
-			const avatar = element.previousElementSibling!.getBoundingClientRect();
-			return { gap: caption.left - avatar.right, top: caption.top - avatar.top };
-		});
-	expect(spacing).toEqual({ gap: 16, top: 0 });
-	const avatar = home.locator('[aria-label="Local profile"]').first();
-	const circle = await avatar.evaluate((element) => {
-		const style = getComputedStyle(element);
-		const rect = element.getBoundingClientRect();
-		return { width: rect.width, height: rect.height, radius: parseFloat(style.borderRadius) };
-	});
-	expect(circle.width).toBe(circle.height);
-	expect(circle.radius).toBeGreaterThanOrEqual(circle.width / 2);
-	await expect(avatar).toHaveText("LP");
+		.evaluateAll((captions) =>
+			captions.map((caption) => caption.getBoundingClientRect().height),
+		);
+	for (const height of heights) expect(height).toBe(48);
+	await expect(home.locator('[aria-label="Local profile"]')).toHaveCount(0);
 	await home.getByRole("button", { name: "Settings", exact: true }).click();
 	await expect(home.getByRole("textbox", { name: "Search projects" })).toHaveCount(0);
 	await expect(home.getByRole("button", { name: "Sort projects" })).toHaveCount(0);
