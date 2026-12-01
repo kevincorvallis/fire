@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { installDesktopBridge } from "./bridge";
+import { installDesktopBridge, installDesktopBridgeOverrides } from "./bridge";
+
 test("editor loads video, switches tools and edits export options", async ({ page }) => {
 	test.setTimeout(120000);
 	const errors: string[] = [];
@@ -97,21 +98,32 @@ test("editor loads video, switches tools and edits export options", async ({ pag
 	});
 	expect(errors).toEqual([]);
 });
-test("recorder opens device and source popovers", async ({ page }) => {
+test("recorder opens the countdown popover and the native source picker", async ({ page }) => {
 	const errors: string[] = [];
 	page.on("pageerror", (e) => {
 		errors.push(e.message);
 	});
 	await installDesktopBridge(page);
+	await installDesktopBridgeOverrides(page, () => {
+		window.electronAPI.pickCaptureTarget = async () => {
+			document.documentElement.dataset.pickerCalls = String(
+				Number(document.documentElement.dataset.pickerCalls ?? 0) + 1,
+			);
+			return {
+				success: true,
+				source: { id: "window:101:0", name: "Selected window" },
+			};
+		};
+	});
 	await page.goto("/?windowType=hud-overlay");
 	await expect(page.getByRole("button", { name: "Record", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Countdown delay", exact: false }).click();
 	await page.getByRole("button", { name: "5s", exact: true }).click();
 	await expect(page.getByRole("dialog")).toHaveCount(0);
-	await page.getByRole("button", { name: "Built-in Display", exact: true }).click();
-	await expect(page.getByRole("dialog")).toBeVisible();
-	await page.keyboard.press("Escape");
-	await expect(page.getByRole("button", { name: "More", exact: true })).toHaveCount(0);
+	const source = page.getByRole("button", { name: "Choose recording source", exact: true });
+	await source.click();
+	await expect(page.locator("html")).toHaveAttribute("data-picker-calls", "1");
+	await expect(source).toContainText("Selected window");
 	await page.getByRole("button", { name: "Home", exact: true }).click();
 	await expect(page.locator("html")).toHaveAttribute("data-dashboard-opened", "true");
 
