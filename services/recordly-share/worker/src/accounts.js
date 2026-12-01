@@ -74,7 +74,7 @@ export async function handleCommentRegister(request, env) {
   const email = String(body.email || '').trim().toLowerCase();
   const displayName = String(body.displayName || '').trim();
   const password = String(body.password || '');
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return errorResponse('Enter a valid email address');
   }
   if (displayName.length < 2 || displayName.length > 100) {

@@ -54,6 +54,19 @@ describe('auth', () => {
 });
 
 describe('comment accounts', () => {
+  it('rejects an oversized ambiguous email before password work or account insertion', async () => {
+    const email = 'reviewer@' + '.'.repeat(50_000) + '@';
+    const response = await SELF.fetch(`${BASE}/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.79' },
+      body: JSON.stringify({ email, displayName: 'Reviewer', password: 'correct-horse-battery-staple' }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Enter a valid email address' });
+    const row = await env.DB.prepare('SELECT id FROM comment_users WHERE email = ?').bind(email).first();
+    expect(row).toBeNull();
+  });
+
   it('allows comments without signing in and uses the supplied display name', async () => {
     const { shareCode } = await createShare();
     await completeUpload(shareCode);

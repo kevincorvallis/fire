@@ -1,13 +1,16 @@
-import { probeNativeVideoMetadata, type NativeVideoMetadataProbe } from "../ffmpeg/metadata";
+import { type NativeVideoMetadataProbe, probeNativeVideoMetadata } from "../ffmpeg/metadata";
+
 export {
-	probeNativeVideoMetadata,
-	parseNativeVideoMetadataProbeOutput,
+	type NativeVideoMetadataProbe,
 	parseFfmpegDurationSeconds,
 	parseFfmpegFrameRate,
-	type NativeVideoMetadataProbe,
+	parseNativeVideoMetadataProbeOutput,
+	probeNativeVideoMetadata,
 } from "../ffmpeg/metadata";
+
 import type { ChildProcessByStdio } from "node:child_process";
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -348,6 +351,7 @@ export interface NativeStaticLayoutExportMetrics extends NativeVideoAudioMuxMetr
 export interface NativeStaticLayoutExportSession {
 	terminating: boolean;
 	currentProcess: ReturnType<typeof spawn> | null;
+	sender?: WebContents;
 }
 
 export function cleanupNativeVideoExportSessions() {
@@ -3187,7 +3191,12 @@ export async function exportNativeStaticLayoutVideo(
 	ffmpegPath: string,
 	options: NativeStaticLayoutExportOptions,
 	onProgress?: (progress: NativeStaticLayoutExportProgress) => void,
+	sender?: WebContents,
 ) {
+	const sessionId = options.sessionId ?? `recordly-static-layout-${randomUUID()}`;
+	if (typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) {
+		throw new Error("Invalid native static layout export session ID");
+	}
 	if (options.width % 2 !== 0 || options.height % 2 !== 0) {
 		throw new Error("Native static layout export requires even output dimensions");
 	}
@@ -3214,16 +3223,16 @@ export async function exportNativeStaticLayoutVideo(
 		throw new Error("Native static layout export produced no chunks");
 	}
 
-	const sessionId =
-		options.sessionId ??
-		`recordly-static-layout-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 	const session: NativeStaticLayoutExportSession = {
 		terminating: false,
 		currentProcess: null,
+		sender,
 	};
-	const chunkDirectory = path.join(app.getPath("temp"), sessionId);
+	// Renderer IDs are only correlation keys. Disk paths use a main-process ID.
+	const temporaryId = `recordly-static-layout-${randomUUID()}`;
+	const chunkDirectory = path.join(app.getPath("temp"), temporaryId);
 	const concatListPath = path.join(chunkDirectory, "chunks.txt");
-	const videoOnlyPath = path.join(app.getPath("temp"), `${sessionId}.mp4`);
+	const videoOnlyPath = path.join(app.getPath("temp"), `${temporaryId}.mp4`);
 	const ffprobePath = getFfprobeBinaryPath();
 	let outputPathToKeep: string | null = null;
 	let videoOutputValidated = false;
@@ -3242,6 +3251,9 @@ export async function exportNativeStaticLayoutVideo(
 		videoOutputValidated = true;
 	};
 
+	if (nativeStaticLayoutExportSessions.has(sessionId)) {
+		throw new Error("Native static layout export session already exists");
+	}
 	try {
 		nativeStaticLayoutExportSessions.set(sessionId, session);
 		await fs.mkdir(chunkDirectory, { recursive: true });

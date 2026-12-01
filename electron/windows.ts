@@ -1,24 +1,25 @@
-import { resolveEditorStartupView } from "./editorStartupView";
-import { currentProjectPath, currentVideoPath, currentRecordingSession } from "./ipc/state";
-import { isHudInEditorMode } from "./hudEditorMode";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
+import { APP_NAME } from "../src/lib/branding";
 import {
-	supportsHudCaptureProtection,
 	shouldProtectHudCapture,
+	supportsHudCaptureProtection,
 } from "../src/lib/hudCaptureProtection";
 import { USER_DATA_PATH } from "./appPaths";
+import { resolveEditorStartupView } from "./editorStartupView";
+import { isHudInEditorMode } from "./hudEditorMode";
 import {
 	getHudOverlayWindowBounds,
 	resizeHudOverlayFallbackBounds,
 	shouldExpandHudOverlayFallback,
 } from "./hudOverlayBounds";
 import { getHudOverlayTaskbarOptions } from "./hudOverlayWindowOptions";
+import { currentProjectPath, currentRecordingSession, currentVideoPath } from "./ipc/state";
 import { getPackagedRendererBaseUrl } from "./rendererServer";
-import { APP_NAME } from "../src/lib/branding";
+import { rendererWebPreferences } from "./rendererWebPreferences";
 
 const electronWindowsDir = path.dirname(fileURLToPath(import.meta.url));
 const nodeRequire = createRequire(import.meta.url);
@@ -525,13 +526,7 @@ export function createHudOverlayWindow(): BrowserWindow {
 		...getHudOverlayTaskbarOptions(process.platform),
 		hasShadow: false,
 		show: false,
-		webPreferences: {
-			preload: path.join(electronWindowsDir, "preload.mjs"),
-			nodeIntegration: false,
-			contextIsolation: true,
-			webSecurity: false,
-			backgroundThrottling: false,
-		},
+		webPreferences: rendererWebPreferences(path.join(electronWindowsDir, "preload.mjs")),
 	});
 	// Keep the recording controls and webcam above normal and full-screen apps.
 	// Transparent regions remain click-through via setIgnoreMouseEvents().
@@ -693,9 +688,7 @@ export function createHudOverlayWindow(): BrowserWindow {
 	if (VITE_DEV_SERVER_URL) {
 		win.loadURL(VITE_DEV_SERVER_URL + "?windowType=hud-overlay");
 	} else {
-		win.loadFile(path.join(RENDERER_DIST, "index.html"), {
-			query: { windowType: "hud-overlay" },
-		});
+		loadPackagedRendererWindow(win, { windowType: "hud-overlay" });
 	}
 
 	return win;
@@ -860,102 +853,21 @@ export function hideUpdateToastWindow(): void {
 	restoreHudAfterUpdateToast();
 }
 
-function loadPackagedEditorWindow(win: BrowserWindow) {
-	const query = getEditorWindowQuery();
-	const queryString = new URLSearchParams(query).toString();
-	const indexHtmlPath = path.join(RENDERER_DIST, "index.html");
-	const packagedRendererBaseUrl = getPackagedRendererBaseUrl();
-	const webContents = win.webContents;
-
-	const loadFromFile = () => {
-		if (win.isDestroyed()) {
-			return;
-		}
-
-		console.log("[editor-window] load-file", indexHtmlPath);
-		void win.loadFile(indexHtmlPath, { query });
-	};
-
-	if (!packagedRendererBaseUrl) {
-		loadFromFile();
-		return;
+function loadPackagedRendererWindow(win: BrowserWindow, query: Record<string, string>) {
+	const base = getPackagedRendererBaseUrl();
+	if (!base) {
+		win.destroy();
+		throw new Error("The local renderer server did not start. Restart Fire to try again.");
 	}
-
-	const targetUrl = `${packagedRendererBaseUrl}/?${queryString}`;
-	let settled = false;
-	let timeoutId: NodeJS.Timeout | null = setTimeout(() => {
-		fallbackToFile("load-timeout");
-	}, 5000);
-
-	const clearTimeoutIfNeeded = () => {
-		if (timeoutId) {
-			clearTimeout(timeoutId);
-			timeoutId = null;
-		}
-	};
-
-	const detachLoadListeners = () => {
-		clearTimeoutIfNeeded();
-		if (webContents.isDestroyed()) {
-			return;
-		}
-
-		webContents.removeListener("did-fail-load", handleDidFailLoad);
-		webContents.removeListener("did-finish-load", handleDidFinishLoad);
-	};
-
-	const fallbackToFile = (reason: string, details?: Record<string, unknown>) => {
-		if (settled || win.isDestroyed()) {
-			return;
-		}
-
-		settled = true;
-		detachLoadListeners();
-		console.warn("[editor-window] packaged renderer URL failed, falling back to file", {
-			reason,
-			targetUrl,
-			...details,
-		});
-		loadFromFile();
-	};
-
-	const handleDidFailLoad = (
-		_event: Electron.Event,
-		errorCode: number,
-		errorDescription: string,
-		validatedURL: string,
-		isMainFrame: boolean,
-	) => {
-		if (!isMainFrame || validatedURL !== targetUrl) {
-			return;
-		}
-
-		fallbackToFile("did-fail-load", {
-			errorCode,
-			errorDescription,
-			validatedURL,
-		});
-	};
-
-	const handleDidFinishLoad = () => {
-		if (webContents.getURL() !== targetUrl) {
-			return;
-		}
-
-		settled = true;
-		detachLoadListeners();
-	};
-
-	webContents.on("did-fail-load", handleDidFailLoad);
-	webContents.on("did-finish-load", handleDidFinishLoad);
-	win.once("closed", clearTimeoutIfNeeded);
-
-	console.log("[editor-window] load-url", targetUrl);
-	void win.loadURL(targetUrl).catch((error) => {
-		fallbackToFile("load-url-rejected", {
-			error: error instanceof Error ? error.message : String(error),
-		});
+	const target = `${base}/?${new URLSearchParams(query)}`;
+	void win.loadURL(target).catch((error) => {
+		console.error("[renderer-window] Local renderer failed to load", error);
+		if (!win.isDestroyed()) win.destroy();
 	});
+}
+
+function loadPackagedEditorWindow(win: BrowserWindow) {
+	loadPackagedRendererWindow(win, getEditorWindowQuery());
 }
 
 export function createEditorWindow(): BrowserWindow {
@@ -990,13 +902,7 @@ export function createEditorWindow(): BrowserWindow {
 		title: `${APP_NAME}`,
 		show: false,
 		backgroundColor: "#000000",
-		webPreferences: {
-			preload: path.join(electronWindowsDir, "preload.mjs"),
-			nodeIntegration: false,
-			contextIsolation: true,
-			webSecurity: false,
-			backgroundThrottling: false,
-		},
+		webPreferences: rendererWebPreferences(path.join(electronWindowsDir, "preload.mjs")),
 	});
 
 	recordingPreparationActive = false;

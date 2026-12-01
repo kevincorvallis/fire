@@ -56,9 +56,7 @@ describe("exportCaptionSidecars", () => {
 	});
 
 	it("returns a warning result instead of throwing when sidecar writes fail", async () => {
-		const writeFileSpy = vi
-			.spyOn(fs, "writeFile")
-			.mockRejectedValueOnce(new Error("disk full"));
+		const openSpy = vi.spyOn(fs, "open").mockRejectedValueOnce(new Error("disk full"));
 
 		await expect(
 			writeCaptionSidecarsBestEffort("/tmp/export.mp4", {
@@ -70,7 +68,7 @@ describe("exportCaptionSidecars", () => {
 			error: "disk full",
 		});
 
-		expect(writeFileSpy).toHaveBeenCalledTimes(1);
+		expect(openSpy).toHaveBeenCalledTimes(1);
 	});
 
 	it("writes requested caption sidecars when the filesystem succeeds", async () => {
@@ -110,5 +108,30 @@ describe("exportCaptionSidecars", () => {
 				error: null,
 			}),
 		).toBe("Video exported successfully");
+	});
+
+	it("replaces existing sidecar symlinks without changing their targets", async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "fire-sidecar-symlink-"));
+		try {
+			const outside = path.join(root, "unrelated.txt");
+			await fs.writeFile(outside, "keep this file");
+			for (const extension of ["srt", "vtt"]) {
+				await fs.symlink(outside, path.join(root, `clip.${extension}`));
+			}
+			expect(
+				await writeCaptionSidecarsBestEffort(path.join(root, "clip.mp4"), {
+					format: "both",
+					cues: [{ startMs: 0, endMs: 1000, text: "Caption" }],
+				}),
+			).toEqual({ wroteAny: true, error: null });
+			expect(await fs.readFile(outside, "utf8")).toBe("keep this file");
+			expect((await fs.lstat(path.join(root, "clip.srt"))).isSymbolicLink()).toBe(false);
+			expect(await fs.readdir(root)).toEqual(
+				expect.arrayContaining(["clip.srt", "clip.vtt", "unrelated.txt"]),
+			);
+			expect((await fs.readdir(root)).some((name) => name.startsWith(".fire-"))).toBe(false);
+		} finally {
+			await fs.rm(root, { recursive: true, force: true });
+		}
 	});
 });

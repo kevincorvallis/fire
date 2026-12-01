@@ -6,6 +6,11 @@ const { writeFile, rm } = vi.hoisted(() => ({
 	rm: vi.fn(),
 }));
 
+vi.mock("../project/manager", () => ({
+	resolveApprovedLocalMediaPath: vi.fn(async (value: string) => value),
+}));
+vi.mock("../sidecarWrite", () => ({ writeSidecarAtomically: vi.fn() }));
+
 vi.mock("node:fs/promises", () => ({
 	default: {
 		writeFile,
@@ -30,6 +35,8 @@ vi.mock("../utils", () => ({
 }));
 
 import { activeCursorSamples, setActiveCursorSamples, setCursorCaptureStartTimeMs } from "../state";
+import { resolveApprovedLocalMediaPath } from "../project/manager";
+import { writeSidecarAtomically } from "../sidecarWrite";
 import {
 	getCursorCaptureElapsedMs,
 	normalizeCursorTelemetrySamples,
@@ -39,12 +46,15 @@ import {
 	resetCursorCaptureClock,
 	resumeCursorCapture,
 	writeCursorTelemetry,
+	writeApprovedCursorTelemetry,
 } from "./telemetry";
 
 describe("cursor telemetry pause clock", () => {
 	beforeEach(() => {
 		writeFile.mockReset();
 		rm.mockReset();
+		vi.mocked(writeSidecarAtomically).mockReset();
+		vi.mocked(resolveApprovedLocalMediaPath).mockImplementation(async (value) => value);
 		setCursorCaptureStartTimeMs(1_000);
 		setActiveCursorSamples([]);
 		resetCursorCaptureClock();
@@ -98,7 +108,7 @@ describe("cursor telemetry pause clock", () => {
 
 		await writeCursorTelemetry("/tmp/recording.mp4", samples);
 
-		expect(writeFile).toHaveBeenCalledWith(
+		expect(writeSidecarAtomically).toHaveBeenCalledWith(
 			"/tmp/recording.cursor.json",
 			JSON.stringify(
 				{
@@ -108,8 +118,16 @@ describe("cursor telemetry pause clock", () => {
 				null,
 				2,
 			),
-			"utf-8",
 		);
+		expect(rm).not.toHaveBeenCalled();
+	});
+
+	it("rejects an unapproved renderer path before sidecar writes or removal", async () => {
+		vi.mocked(resolveApprovedLocalMediaPath).mockResolvedValue(null);
+		await expect(writeApprovedCursorTelemetry("/unapproved/file.mp4", [])).rejects.toThrow(
+			"approved",
+		);
+		expect(writeSidecarAtomically).not.toHaveBeenCalled();
 		expect(rm).not.toHaveBeenCalled();
 	});
 

@@ -5,6 +5,41 @@ import { app } from "electron";
 
 const nodeRequire = createRequire(import.meta.url);
 
+// Review baseline: https://ffmpeg.org/download.html and https://ffmpeg.org/security.html
+const MINIMUM_CODEC_VERSION = [9, 0, 3] as const;
+
+export function isSupportedCodecVersion(output: string, tool: "ffmpeg" | "ffprobe"): boolean {
+	const match = output.match(
+		new RegExp(`^${tool} version n?(\\d+)\\.(\\d+)(?:\\.(\\d+))?(?=\\s|$)`),
+	);
+	if (!match) return false;
+	const parts = [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
+	if (!parts.every(Number.isSafeInteger)) return false;
+	for (let index = 0; index < parts.length; index++) {
+		if (parts[index] !== MINIMUM_CODEC_VERSION[index]) {
+			return parts[index] > MINIMUM_CODEC_VERSION[index];
+		}
+	}
+	return true;
+}
+
+function supportedCodecTool(tool: "ffmpeg" | "ffprobe", candidates: Array<string | null>): string {
+	for (const candidate of new Set(candidates)) {
+		if (!candidate) continue;
+		const result = spawnSync(candidate, ["-version"], {
+			encoding: "utf-8",
+			timeout: 10_000,
+			maxBuffer: 64 * 1024,
+			windowsHide: true,
+		});
+		if (result.status === 0 && isSupportedCodecVersion(result.stdout ?? "", tool))
+			return candidate;
+	}
+	throw new Error(
+		`Fire requires ${tool} 9.0.3 or newer. Install or update FFmpeg and ffprobe, then restart Fire.`,
+	);
+}
+
 export function loadFfmpegStatic(): string | null {
 	try {
 		const moduleExports = nodeRequire("ffmpeg-static");
@@ -116,46 +151,22 @@ export function resolveSystemFfprobeBinaryPath(): string | null {
 	return null;
 }
 
+function bundledCodecPath(value: string | null): string | null {
+	if (!value || process.platform === "darwin") return null;
+	const candidate = app.isPackaged ? value.replace(/\.asar([/\\])/, ".asar.unpacked$1") : value;
+	return existsSync(candidate) ? candidate : null;
+}
+
 export function getFfmpegBinaryPath(): string {
-	const ffmpegStatic = loadFfmpegStatic();
-	if (ffmpegStatic && typeof ffmpegStatic === "string") {
-		const bundledPath = app.isPackaged
-			? ffmpegStatic.replace(/\.asar([/\\])/, ".asar.unpacked$1")
-			: ffmpegStatic;
-
-		if (existsSync(bundledPath)) {
-			return bundledPath;
-		}
-	}
-
-	const systemFfmpeg = resolveSystemFfmpegBinaryPath();
-	if (systemFfmpeg) {
-		return systemFfmpeg;
-	}
-
-	throw new Error(
-		"FFmpeg binary is unavailable. Install ffmpeg-static for this platform or make ffmpeg available on PATH.",
-	);
+	return supportedCodecTool("ffmpeg", [
+		bundledCodecPath(loadFfmpegStatic()),
+		resolveSystemFfmpegBinaryPath(),
+	]);
 }
 
 export function getFfprobeBinaryPath(): string {
-	const ffprobeStatic = loadFfprobeStatic();
-	if (ffprobeStatic && typeof ffprobeStatic === "string") {
-		const bundledPath = app.isPackaged
-			? ffprobeStatic.replace(/\.asar([/\\])/, ".asar.unpacked$1")
-			: ffprobeStatic;
-
-		if (existsSync(bundledPath)) {
-			return bundledPath;
-		}
-	}
-
-	const systemFfprobe = resolveSystemFfprobeBinaryPath();
-	if (systemFfprobe) {
-		return systemFfprobe;
-	}
-
-	throw new Error(
-		"FFprobe binary is unavailable. Install ffprobe-static for this platform or make ffprobe available on PATH.",
-	);
+	return supportedCodecTool("ffprobe", [
+		bundledCodecPath(loadFfprobeStatic()),
+		resolveSystemFfprobeBinaryPath(),
+	]);
 }

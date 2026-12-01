@@ -1,4 +1,6 @@
 import fs from "node:fs/promises";
+import { resolveApprovedLocalMediaPath } from "../project/manager";
+import { writeSidecarAtomically } from "../sidecarWrite";
 import {
 	CURSOR_SAMPLE_INTERVAL_MS,
 	CURSOR_TELEMETRY_VERSION,
@@ -81,6 +83,13 @@ export function normalizeCursorTelemetrySamples(rawSamples: unknown): CursorTele
 		.sort((a, b) => a.timeMs - b.timeMs);
 }
 
+export async function writeApprovedCursorTelemetry(videoPath: string, samples: unknown) {
+	const approvedVideoPath = await resolveApprovedLocalMediaPath(videoPath);
+	if (!approvedVideoPath) throw new Error("Cursor telemetry requires an approved media file");
+	return writeCursorTelemetry(approvedVideoPath, samples);
+}
+
+// Main-owned recording/import paths can use this before the new file is approved.
 export async function writeCursorTelemetry(videoPath: string, samples: unknown) {
 	const telemetryPath = getTelemetryPathForVideo(videoPath);
 	const normalizedSamples = normalizeCursorTelemetrySamples(samples);
@@ -90,10 +99,9 @@ export async function writeCursorTelemetry(videoPath: string, samples: unknown) 
 		return normalizedSamples;
 	}
 
-	await fs.writeFile(
+	await writeSidecarAtomically(
 		telemetryPath,
 		JSON.stringify({ version: CURSOR_TELEMETRY_VERSION, samples: normalizedSamples }, null, 2),
-		"utf-8",
 	);
 
 	return normalizedSamples;
@@ -269,14 +277,13 @@ export function sampleCursorPoint() {
 export async function persistPendingCursorTelemetry(videoPath: string) {
 	const telemetryPath = getTelemetryPathForVideo(videoPath);
 	if (pendingCursorSamples.length > 0) {
-		await fs.writeFile(
+		await writeSidecarAtomically(
 			telemetryPath,
 			JSON.stringify(
 				{ version: CURSOR_TELEMETRY_VERSION, samples: pendingCursorSamples },
 				null,
 				2,
 			),
-			"utf-8",
 		);
 	}
 	setPendingCursorSamples([]);

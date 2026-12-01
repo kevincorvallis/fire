@@ -41,6 +41,7 @@ import {
 	getWebcamOverlaySizePx,
 	isWebcamCropRegionDefault,
 } from "@/components/video-editor/webcamOverlay";
+import { APP_NAME } from "@/lib/branding";
 import { getEffectiveVideoStreamDurationSeconds } from "@/lib/mediaTiming";
 import {
 	DEFAULT_WALLPAPER_PATH,
@@ -93,7 +94,6 @@ import type {
 	ExportResult,
 } from "./types";
 import { ENCODED_H264_COLOR_SPACE_FALLBACK, EXPORT_CANVAS_COLOR_SPACE } from "./videoColorSpace";
-import { APP_NAME } from "@/lib/branding";
 
 interface VideoExporterConfig extends ExportConfig {
 	videoUrl: string;
@@ -2531,9 +2531,7 @@ export class ModernVideoExporter {
 			return null;
 		}
 		const startedAt = this.getNowMs();
-		const sessionId = `recordly-static-layout-${Date.now()}-${Math.random()
-			.toString(36)
-			.slice(2, 8)}`;
+		const sessionId = `recordly-static-layout-${crypto.randomUUID()}`;
 		const previousEncodeBackend = this.encodeBackend;
 		const previousEncoderName = this.encoderName;
 		const restoreEncoderState = () => {

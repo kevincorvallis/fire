@@ -1,6 +1,7 @@
 import path from "node:path";
 import { dialog, ipcMain } from "electron";
 import { generateAutoCaptionsFromVideo } from "../captions/generate";
+import { approveWhisperExecutablePath } from "../captions/executableApproval";
 import {
 	deleteWhisperSmallModel,
 	downloadWhisperSmallModel,
@@ -133,8 +134,9 @@ export function registerCaptionHandlers() {
 				return { success: false, canceled: true };
 			}
 
-			approveUserPath(result.filePaths[0]);
-			return { success: true, path: result.filePaths[0] };
+			const selected = await approveWhisperExecutablePath(result.filePaths[0]);
+			approveUserPath(selected);
+			return { success: true, path: selected };
 		} catch (error) {
 			console.error("Failed to open Whisper executable picker:", error);
 			return { success: false, error: String(error) };

@@ -23,8 +23,11 @@ vi.mock("node:child_process", () => ({
 vi.mock("node:fs/promises", () => ({
 	default: {
 		access: vi.fn().mockResolvedValue(undefined),
+		realpath: vi.fn(async (file: string) => file),
+		stat: vi.fn(async () => ({ isFile: () => true })),
 		readFile: mocks.readFile,
 		rm: mocks.rm,
+		mkdtemp: vi.fn(async () => "/private/fire-caption-fixture"),
 	},
 }));
 vi.mock("electron", () => ({ app: { getPath: () => "/tmp" } }));
@@ -69,6 +72,13 @@ beforeEach(() => {
 const whisperCalls = () => mocks.exec.mock.calls.filter(([file]) => file === "/whisper");
 
 describe("caption generation pipeline", () => {
+	it("rejects an unapproved executable before audio lookup or a child process", async () => {
+		await expect(
+			generateAutoCaptionsFromVideo({ ...options, whisperExecutablePath: "/bin/unapproved" }),
+		).rejects.toThrow("approve it");
+		expect(mocks.exec).not.toHaveBeenCalled();
+		expect(mocks.companions).not.toHaveBeenCalled();
+	});
 	it("transcribes both sidecars independently, preserving the microphone delay", async () => {
 		mocks.companions.mockResolvedValue([
 			{
@@ -115,7 +125,16 @@ describe("caption generation pipeline", () => {
 		);
 		expect(whisperCalls()).toHaveLength(1);
 		expect(whisperCalls()[0][1]).toEqual(expect.arrayContaining(["-mc", "0"]));
-		expect(mocks.rm).toHaveBeenCalledTimes(3);
+		expect(mocks.rm).toHaveBeenCalledWith("/private/fire-caption-fixture", {
+			recursive: true,
+			force: true,
+		});
+		expect(whisperCalls()[0][1]).toEqual(
+			expect.arrayContaining([
+				"/private/fire-caption-fixture/audio.wav",
+				"/private/fire-caption-fixture/whisper",
+			]),
+		);
 	});
 
 	it("retries SRT only for a runtime that rejects full JSON", async () => {

@@ -1,5 +1,6 @@
 import type { ChildProcessByStdio } from "node:child_process";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -55,7 +56,7 @@ import {
 
 function getPartialExportDestinationPath(destinationPath: string) {
 	const parsed = path.parse(destinationPath);
-	const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	const suffix = randomUUID();
 	return path.join(parsed.dir, `.recordly-partial-${parsed.name}-${suffix}${parsed.ext}`);
 }
 
@@ -267,7 +268,7 @@ export function registerExportHandlers() {
 
 				const ffmpegPath = getFfmpegBinaryPath();
 				const inputMode = options.inputMode ?? "rawvideo";
-				const sessionId = `recordly-export-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+				const sessionId = `recordly-export-${randomUUID()}`;
 				const outputPath = path.join(app.getPath("temp"), `${sessionId}.mp4`);
 
 				let encoderName: string;
@@ -463,6 +464,7 @@ export function registerExportHandlers() {
 
 						event.sender.send("native-static-layout-export-progress", progress);
 					},
+					event.sender,
 				);
 				registerOwnedExportPath(result.outputPath);
 				const primaryBackend = result.metrics.chunks[0]?.backend;
@@ -489,10 +491,13 @@ export function registerExportHandlers() {
 		},
 	);
 
-	ipcMain.handle("native-static-layout-export-cancel", async (_, sessionId: string) => {
+	ipcMain.handle("native-static-layout-export-cancel", async (event, sessionId: string) => {
 		const session = nativeStaticLayoutExportSessions.get(sessionId);
 		if (!session) {
 			return { success: true };
+		}
+		if (session.sender !== event.sender) {
+			return { success: false, error: "Invalid native export session" };
 		}
 
 		session.terminating = true;
@@ -529,7 +534,7 @@ export function registerExportHandlers() {
 			}
 
 			const session = nativeVideoExportSessions.get(sessionId);
-			if (!session) {
+			if (!session || session.sender !== event.sender) {
 				sendNativeVideoExportWriteFrameResult(event.sender, sessionId, requestId, {
 					success: false,
 					error: "Invalid native export session",
@@ -537,7 +542,6 @@ export function registerExportHandlers() {
 				return;
 			}
 
-			session.sender = event.sender;
 			session.pendingWriteRequestIds.add(requestId);
 
 			if (session.terminating) {
@@ -597,7 +601,7 @@ export function registerExportHandlers() {
 			}
 
 			const session = nativeVideoExportSessions.get(sessionId);
-			if (!session) {
+			if (!session || session.sender !== event.sender) {
 				sendNativeVideoExportWriteFrameResult(event.sender, sessionId, requestId, {
 					success: false,
 					error: "Invalid native export session",
@@ -605,7 +609,6 @@ export function registerExportHandlers() {
 				return;
 			}
 
-			session.sender = event.sender;
 			session.pendingWriteRequestIds.add(requestId);
 
 			if (session.terminating) {
@@ -648,9 +651,9 @@ export function registerExportHandlers() {
 
 	ipcMain.handle(
 		"native-video-export-finish",
-		async (_, sessionId: string, options?: NativeVideoExportFinishOptions) => {
+		async (event, sessionId: string, options?: NativeVideoExportFinishOptions) => {
 			const session = nativeVideoExportSessions.get(sessionId);
-			if (!session) {
+			if (!session || session.sender !== event.sender) {
 				return { success: false, error: "Invalid native export session" };
 			}
 
@@ -806,10 +809,13 @@ export function registerExportHandlers() {
 		},
 	);
 
-	ipcMain.handle("native-video-export-cancel", async (_, sessionId: string) => {
+	ipcMain.handle("native-video-export-cancel", async (event, sessionId: string) => {
 		const session = nativeVideoExportSessions.get(sessionId);
 		if (!session) {
 			return { success: true };
+		}
+		if (session.sender !== event.sender) {
+			return { success: false, error: "Invalid native export session" };
 		}
 
 		session.terminating = true;

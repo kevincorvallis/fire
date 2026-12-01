@@ -60,6 +60,10 @@
   ],
 
   "mac": {
+    "files": [
+      "!node_modules/ffmpeg-static/**",
+      "!node_modules/ffprobe-static/**"
+    ],
     "hardenedRuntime": true,
     "entitlements": "build/entitlements.mac.plist",
     "entitlementsInherit": "build/entitlements.mac.inherit.plist",

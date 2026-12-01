@@ -1,13 +1,29 @@
 import type { CaptionCuePayload, CaptionWordPayload } from "../types";
 import { buildCaptionTextFromWords } from "./parser";
 
+function isSoundEventLabel(text: string): boolean {
+	const value = text.trim();
+	if (!value) return false;
+	let index = 0;
+	while (index < value.length) {
+		if (value[index] !== "[" && value[index] !== "(") return false;
+		index++;
+		const start = index;
+		while (index < value.length && value[index] !== "]" && value[index] !== ")") index++;
+		if (index === start || index === value.length) return false;
+		index++;
+		while (index < value.length && /\s/.test(value[index])) index++;
+	}
+	return true;
+}
+
 /** Keep both speakers, with microphone speech taking priority during overlap. */
 export function mergeCaptionSources(
 	microphone: CaptionCuePayload[],
 	system: CaptionCuePayload[],
 ): CaptionCuePayload[] {
 	// Sound-event labels are not competing microphone speech.
-	const micSpeech = microphone.filter((cue) => !/^(?:\s*[[(][^\])]+[\])]\s*)+$/.test(cue.text));
+	const micSpeech = microphone.filter((cue) => !isSoundEventLabel(cue.text));
 	const micSpans = micSpeech.flatMap((cue) => (cue.words?.length ? cue.words : [cue]));
 	const overlapsMic = (startMs: number, endMs: number) =>
 		micSpans.some((span) => startMs < span.endMs && endMs > span.startMs);

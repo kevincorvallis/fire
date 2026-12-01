@@ -56,6 +56,28 @@ it("does not let mic sound labels replace system speech", () => {
 	).toEqual(["The spoken paragraph."]);
 });
 
+it.each([
+	"[Music]",
+	"  (Coughing) [Applause]\n",
+	"[Music][Laughter]",
+])("recognizes adjacent sound labels: %s", (text) => {
+	expect(
+		mergeCaptionSources(
+			[{ id: "mic", startMs: 0, endMs: 1000, text }],
+			[{ id: "system", startMs: 0, endMs: 1000, text: "System speech" }],
+		).map((cue) => cue.text),
+	).toEqual(["System speech"]);
+});
+
+it("preserves speech after a long series of sound labels without backtracking", () => {
+	const text = "[Music]  ".repeat(10_000) + "spoken words";
+	const result = mergeCaptionSources(
+		[{ id: "mic", startMs: 0, endMs: 1000, text }],
+		[{ id: "system", startMs: 0, endMs: 1000, text: "System speech" }],
+	);
+	expect(result.map((cue) => cue.text)).toEqual([text]);
+});
+
 it("preserves untimed speech next to timed words", async () => {
 	const { segmentCuesIntoPhrases } = await import("./segment");
 	const result = segmentCuesIntoPhrases(

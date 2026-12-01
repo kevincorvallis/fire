@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -25,6 +25,10 @@ import {
 	type SilenceInterval,
 } from "./silence";
 import { APP_NAME } from "../../../src/lib/branding";
+import {
+	canonicalWhisperExecutablePath,
+	resolveApprovedWhisperExecutablePath,
+} from "./executableApproval";
 
 const execFileAsync = promisify(execFile);
 
@@ -67,41 +71,42 @@ export async function isExecutableFile(filePath: string) {
 }
 
 export async function resolveWhisperExecutablePath(preferredPath?: string | null) {
+	const binaryNames =
+		process.platform === "win32"
+			? ["whisper-cli.exe", "whisper.exe", "main.exe"]
+			: ["whisper-cli", "whisper-cpp", "whisper", "main"];
 	const candidatePaths = [
-		preferredPath?.trim() || null,
 		...getBundledWhisperExecutableCandidates(),
 		process.env["WHISPER_CPP_PATH"]?.trim() || null,
 		process.platform === "darwin" ? "/opt/homebrew/bin/whisper-cli" : null,
 		process.platform === "darwin" ? "/usr/local/bin/whisper-cli" : null,
 		process.platform === "darwin" ? "/opt/homebrew/bin/whisper-cpp" : null,
 		process.platform === "darwin" ? "/usr/local/bin/whisper-cpp" : null,
+		...(process.env.PATH ?? "")
+			.split(path.delimiter)
+			.filter(Boolean)
+			.flatMap((directory) =>
+				binaryNames.map((name) => path.resolve(directory.replace(/^"|"$/g, ""), name)),
+			),
 	].filter((value): value is string => Boolean(value));
 
-	for (const candidate of candidatePaths) {
-		const normalized = path.resolve(candidate);
-		if (await isExecutableFile(normalized)) {
-			return normalized;
+	if (preferredPath?.trim()) {
+		const preferred = await canonicalWhisperExecutablePath(preferredPath);
+		if (preferred) {
+			const approved = await resolveApprovedWhisperExecutablePath(preferred);
+			if (approved) return approved;
+			for (const candidate of candidatePaths) {
+				if ((await canonicalWhisperExecutablePath(candidate)) === preferred)
+					return preferred;
+			}
+			throw new Error(
+				"Select the Whisper executable again in Caption settings to approve it.",
+			);
 		}
 	}
-
-	const pathCommand = process.platform === "win32" ? "where" : "which";
-	const binaryNames =
-		process.platform === "win32"
-			? ["whisper-cli.exe", "whisper.exe", "main.exe"]
-			: ["whisper-cli", "whisper-cpp", "whisper", "main"];
-
-	for (const binaryName of binaryNames) {
-		const result = spawnSync(pathCommand, [binaryName], { encoding: "utf-8" });
-		if (result.status === 0) {
-			const resolvedPath = result.stdout
-				.split(/\r?\n/)
-				.map((line) => line.trim())
-				.find(Boolean);
-
-			if (resolvedPath && (await isExecutableFile(resolvedPath))) {
-				return resolvedPath;
-			}
-		}
+	for (const candidate of candidatePaths) {
+		const canonical = await canonicalWhisperExecutablePath(candidate);
+		if (canonical) return canonical;
 	}
 
 	throw new Error(
@@ -248,14 +253,9 @@ async function generateCaptionsForSource(options: {
 	await ensureReadableFile(whisperExecutablePath, { executable: true });
 	await ensureReadableFile(whisperModelPath);
 
-	const tempBase = path.join(
-		app.getPath("temp"),
-		`recordly-captions-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-	);
-	const wavPath = `${tempBase}.wav`;
-	const outputBase = `${tempBase}-whisper`;
-	const srtPath = `${outputBase}.srt`;
-	const jsonPath = `${outputBase}.json`;
+	const tempDirectory = await fs.mkdtemp(path.join(app.getPath("temp"), "fire-captions-"));
+	const wavPath = path.join(tempDirectory, "audio.wav");
+	const outputBase = path.join(tempDirectory, "whisper");
 
 	try {
 		const audioSource = await extractCaptionAudioSource({
@@ -324,11 +324,7 @@ async function generateCaptionsForSource(options: {
 			audioSourceLabel: audioSource.label,
 		};
 	} finally {
-		await Promise.allSettled([
-			fs.rm(wavPath, { force: true }),
-			fs.rm(srtPath, { force: true }),
-			fs.rm(jsonPath, { force: true }),
-		]);
+		await fs.rm(tempDirectory, { recursive: true, force: true }).catch(() => undefined);
 	}
 }
 
@@ -338,6 +334,9 @@ export async function generateAutoCaptionsFromVideo(options: {
 	whisperModelPath: string;
 	language?: string;
 }) {
+	// Resolve executable trust before audio extraction or another child process can run.
+	const whisperExecutablePath = await resolveWhisperExecutablePath(options.whisperExecutablePath);
+	options = { ...options, whisperExecutablePath };
 	const candidates = await resolveCaptionAudioCandidates(options.videoPath);
 	const microphone = candidates.filter((source) => source.label === "microphone audio sidecar");
 	const system = candidates.filter((source) => source.label === "system audio sidecar");

@@ -35,7 +35,7 @@ import {
 	snapshotCursorTelemetryForPersistence,
 	startCursorSampling,
 	stopCursorCapture,
-	writeCursorTelemetry,
+	writeApprovedCursorTelemetry,
 } from "../cursor/telemetry";
 import { getFfmpegBinaryPath } from "../ffmpeg/binary";
 import { getMonitorHandles } from "../monitorResolver";
@@ -47,7 +47,7 @@ import {
 	getSystemCursorHelperSourcePath,
 	getWindowsCaptureExePath,
 } from "../paths/binaries";
-import { rememberApprovedLocalReadPath } from "../project/manager";
+import { rememberApprovedLocalReadPath, resolveApprovedLocalMediaPath } from "../project/manager";
 import {
 	getBrowserMicSidecarFilters,
 	shouldKeepRecordingAudioSidecars,
@@ -1944,7 +1944,11 @@ export function registerRecordingHandlers(
 			return { success: true, samples: [] };
 		}
 
-		const telemetryPath = getTelemetryPathForVideo(targetVideoPath);
+		const approvedVideoPath = await resolveApprovedLocalMediaPath(targetVideoPath);
+		if (!approvedVideoPath) {
+			return { success: false, samples: [], error: "Media file is not approved" };
+		}
+		const telemetryPath = getTelemetryPathForVideo(approvedVideoPath);
 		try {
 			const content = await fs.readFile(telemetryPath, "utf-8");
 			const parsed = parseJsonWithByteOrderMark<unknown>(content);
@@ -1980,7 +1984,10 @@ export function registerRecordingHandlers(
 			}
 
 			try {
-				const normalizedSamples = await writeCursorTelemetry(targetVideoPath, samples);
+				const normalizedSamples = await writeApprovedCursorTelemetry(
+					targetVideoPath,
+					samples,
+				);
 				return { success: true, samples: normalizedSamples };
 			} catch (error) {
 				console.error("Failed to save cursor telemetry:", error);

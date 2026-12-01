@@ -1,12 +1,20 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { approvedLocalReadPaths } from "./ipc/state";
 import { getMediaContentType } from "./mediaTypes";
+import { getPackagedRendererBaseUrl } from "./rendererServer";
 
 let mediaServerBaseUrl: string | null = null;
 let mediaServerStartPromise: Promise<string> | null = null;
+const mediaToken = randomBytes(32).toString("hex");
+
+function trustedRendererOrigin(): string | null {
+	const base = process.env.VITE_DEV_SERVER_URL || getPackagedRendererBaseUrl();
+	return base ? new URL(base).origin : null;
+}
 
 export function resolveHttpByteRange(
 	rangeHeader: string,
@@ -68,6 +76,23 @@ async function handleMediaRequest(
 ): Promise<void> {
 	try {
 		const url = new URL(request.url ?? "/", "http://127.0.0.1");
+		const token = url.searchParams.get("token");
+		const origin = request.headers.origin;
+		// Media elements can omit Origin; their opaque no-CORS responses cannot be read.
+		const opaqueMediaElement =
+			origin === undefined &&
+			request.headers["sec-fetch-mode"] === "no-cors" &&
+			["audio", "video", "image"].includes(String(request.headers["sec-fetch-dest"]));
+		if (
+			!token ||
+			!/^[a-f0-9]{64}$/.test(token) ||
+			!timingSafeEqual(Buffer.from(token), Buffer.from(mediaToken)) ||
+			(!opaqueMediaElement && origin !== trustedRendererOrigin())
+		) {
+			response.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+			response.end("Forbidden");
+			return;
+		}
 
 		if (url.pathname !== "/video") {
 			response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
@@ -102,8 +127,7 @@ async function handleMediaRequest(
 		const rangeHeader = request.headers.range;
 
 		const corsHeaders = {
-			"Access-Control-Allow-Origin": "*",
-			"Access-Control-Allow-Credentials": "false",
+			...(origin ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {}),
 			"Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
 		};
 
@@ -233,5 +257,5 @@ export async function ensureMediaServer(): Promise<string> {
 
 export function buildMediaUrl(baseUrl: string, filePath: string): string {
 	const resolved = path.resolve(filePath);
-	return `${baseUrl}/video?path=${encodeURIComponent(resolved)}`;
+	return `${baseUrl}/video?path=${encodeURIComponent(resolved)}&token=${mediaToken}`;
 }
