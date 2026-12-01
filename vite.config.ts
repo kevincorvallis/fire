@@ -38,9 +38,9 @@ function electronMainCjsGuardPlugin(): Plugin {
 	return {
 		name: "recordly-electron-main-cjs-guard",
 		closeBundle() {
-			const scriptPath = path.resolve(__dirname, "scripts/smoke-electron-main-cjs.mjs");
+			const scriptPath = path.resolve(import.meta.dirname, "scripts/smoke-electron-main-cjs.mjs");
 			const result = spawnSync(process.execPath, [scriptPath], {
-				cwd: __dirname,
+				cwd: import.meta.dirname,
 				encoding: "utf8",
 			});
 
@@ -91,7 +91,7 @@ export default defineConfig(({ mode }) => ({
 						preload: {
 							// Shortcut of `build.rollupOptions.input`.
 							// Preload scripts may contain Web assets, so use the `build.rollupOptions.input` instead `build.lib.entry`.
-							input: path.join(__dirname, "electron/preload.ts"),
+							input: path.join(import.meta.dirname, "electron/preload.ts"),
 						},
 						// Polyfill the Electron and Node.js API for the renderer process.
 						// If you want to use Node.js in the renderer process, enable `nodeIntegration` in the main process.
@@ -106,7 +106,7 @@ export default defineConfig(({ mode }) => ({
 	],
 	resolve: {
 		alias: {
-			"@": path.resolve(__dirname, "src"),
+			"@": path.resolve(import.meta.dirname, "src"),
 		},
 	},
 	optimizeDeps: {
@@ -134,9 +134,13 @@ export default defineConfig(({ mode }) => ({
 		},
 		rollupOptions: {
 			output: {
-				manualChunks: {
-					"react-vendor": ["react", "react-dom"],
-					"video-processing": ["mediabunny", "mp4box", "@fix-webm-duration/fix"],
+				manualChunks(id) {
+					if (["react", "react-dom"].some((name) => id.includes(`/node_modules/${name}/`))) {
+						return "react-vendor";
+					}
+					if (["mediabunny", "mp4box", "@fix-webm-duration/fix"].some((name) => id.includes(`/node_modules/${name}/`))) {
+						return "video-processing";
+					}
 				},
 			},
 		},

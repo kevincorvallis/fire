@@ -1,5 +1,5 @@
 {
-  // Test-only config consumed by vitest.config.js (@cloudflare/vitest-pool-workers).
+  // Test-only config consumed by vitest.config.mjs (@cloudflare/vitest-plugin).
   // Mirrors the production bindings with local-only resources.
   "name": "recordly-share-test",
   "main": "src/index.js",
