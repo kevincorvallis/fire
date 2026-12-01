@@ -1,3 +1,7 @@
+import {
+	appendDiagnosticTail,
+	createStructuredOutput,
+} from "../../native/nvidia-cuda-compositor/child-output.mjs";
 import { type NativeVideoMetadataProbe, probeNativeVideoMetadata } from "../ffmpeg/metadata";
 
 export {
@@ -1151,7 +1155,7 @@ async function runFfmpegWithMetrics(
 		}, timeoutMs);
 
 		child.stderr.on("data", (chunk: Buffer) => {
-			stderr += chunk.toString();
+			stderr = appendDiagnosticTail(stderr, chunk);
 		});
 		child.once("error", (error) => {
 			if (settled) return;
@@ -1232,7 +1236,7 @@ function createFfmpegMuxProgressHandler(
 	let lineBuffer = "";
 	let lastRatio = 0;
 	return (chunk: Buffer | string) => {
-		lineBuffer += chunk.toString();
+		lineBuffer = appendDiagnosticTail(lineBuffer, chunk, 64 * 1024);
 		const lines = lineBuffer.split(/\r?\n/);
 		lineBuffer = lines.pop() ?? "";
 		for (const line of lines) {
@@ -1294,7 +1298,7 @@ async function runFfmpegAudioMux(
 
 		child.stderr.on("data", (chunk: Buffer) => {
 			const text = chunk.toString();
-			stderr += text;
+			stderr = appendDiagnosticTail(stderr, text);
 			handleProgressChunk(text);
 		});
 		child.once("error", (error) => {
@@ -2829,7 +2833,7 @@ async function runExperimentalNvidiaCudaStaticLayoutExport(
 		RECORDLY_NVIDIA_CUDA_EXPORT_HIGH_PRIORITY:
 			process.env.RECORDLY_NVIDIA_CUDA_EXPORT_HIGH_PRIORITY ?? "1",
 		RECORDLY_FFMPEG_EXE: ffmpegPath,
-		RECORDLY_FFPROBE_EXE: process.env.RECORDLY_FFPROBE_EXE ?? getFfprobeBinaryPath(),
+		RECORDLY_FFPROBE_EXE: getFfprobeBinaryPath(process.env.RECORDLY_FFPROBE_EXE),
 		[pathKey]: `${ffmpegDirectory}${path.delimiter}${process.env[pathKey] ?? ""}`,
 	};
 	const powerGuard = startNativeStaticLayoutExportPowerGuard();
@@ -2858,7 +2862,9 @@ async function runExperimentalNvidiaCudaStaticLayoutExport(
 			child.kill("SIGKILL");
 		}
 
-		let stdout = "";
+		const stdoutCapture = createStructuredOutput(() => {
+			child.kill("SIGKILL");
+		});
 		let stderr = "";
 		let stderrLineBuffer = "";
 		let lastProgressPercentage = 0;
@@ -2894,12 +2900,12 @@ async function runExperimentalNvidiaCudaStaticLayoutExport(
 		armStallTimeout();
 
 		child.stdout.on("data", (chunk: Buffer) => {
-			stdout += chunk.toString();
+			stdoutCapture.append(chunk);
 		});
 		child.stderr.on("data", (chunk: Buffer) => {
 			const text = chunk.toString();
-			stderr += text;
-			stderrLineBuffer += text;
+			stderr = appendDiagnosticTail(stderr, text);
+			stderrLineBuffer = appendDiagnosticTail(stderrLineBuffer, text, 64 * 1024);
 			const lines = stderrLineBuffer.split(/\r?\n/);
 			stderrLineBuffer = lines.pop() ?? "";
 			for (const line of lines) {
@@ -2969,6 +2975,11 @@ async function runExperimentalNvidiaCudaStaticLayoutExport(
 			}
 
 			const elapsedMs = getNowMs() - startedAt;
+			if (stdoutCapture.error) {
+				reject(stdoutCapture.error);
+				return;
+			}
+			const stdout = stdoutCapture.value;
 			const summary = parseNvidiaCudaExportSummary(stdout);
 			if (summary) {
 				summary.appRuntimeGuard = {
@@ -3055,7 +3066,9 @@ async function runExperimentalWindowsGpuStaticLayoutExport(
 			child.kill("SIGKILL");
 		}
 
-		let stdout = "";
+		const stdoutCapture = createStructuredOutput(() => {
+			child.kill("SIGKILL");
+		});
 		let stderr = "";
 		let stderrLineBuffer = "";
 		let lastProgressForStallGuard: {
@@ -3090,12 +3103,12 @@ async function runExperimentalWindowsGpuStaticLayoutExport(
 		armStallTimeout();
 
 		child.stdout.on("data", (chunk: Buffer) => {
-			stdout += chunk.toString();
+			stdoutCapture.append(chunk);
 		});
 		child.stderr.on("data", (chunk: Buffer) => {
 			const text = chunk.toString();
-			stderr += text;
-			stderrLineBuffer += text;
+			stderr = appendDiagnosticTail(stderr, text);
+			stderrLineBuffer = appendDiagnosticTail(stderrLineBuffer, text, 64 * 1024);
 			const lines = stderrLineBuffer.split(/\r?\n/);
 			stderrLineBuffer = lines.pop() ?? "";
 			for (const line of lines) {
@@ -3149,6 +3162,11 @@ async function runExperimentalWindowsGpuStaticLayoutExport(
 			}
 
 			const elapsedMs = getNowMs() - startedAt;
+			if (stdoutCapture.error) {
+				reject(stdoutCapture.error);
+				return;
+			}
+			const stdout = stdoutCapture.value;
 			const summary = parseWindowsGpuExportSummary(stdout);
 			await persistWindowsGpuExportDiagnostics({
 				args,
@@ -3932,7 +3950,7 @@ export async function probeNativeVideoEncoder(
 		}, 15000);
 
 		process.stderr.on("data", (chunk: Buffer) => {
-			stderrOutput += chunk.toString();
+			stderrOutput = appendDiagnosticTail(stderrOutput, chunk);
 		});
 
 		process.on("close", (code) => {

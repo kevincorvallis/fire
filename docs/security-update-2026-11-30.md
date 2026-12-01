@@ -10,6 +10,8 @@ Caption work uses a private temporary directory. Caption and cursor sidecar writ
 
 Announcements stay on HTTPS through redirects. Downloads have a stream size limit and a redirect limit.
 
+Export diagnostics retain a fixed tail. Structured child output stops at 16 MiB and reports an error rather than parse partial data.
+
 ## Codec requirement
 
 Fire requires FFmpeg and ffprobe 9.0.3 or later before it processes media. This conservative minimum follows the reviewed stable releases. Older maintained branches need a separate review.

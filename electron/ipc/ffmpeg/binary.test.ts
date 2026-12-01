@@ -64,6 +64,22 @@ it("fails clearly when no codec can be located", () => {
 	expect(vi.mocked(spawnSync).mock.calls).toEqual([["which", ["ffmpeg"], expect.any(Object)]]);
 });
 
+it("validates a wrapper override before passing it to a child process", () => {
+	vi.mocked(spawnSync).mockImplementation(
+		(command) =>
+			({
+				status: 0,
+				stdout: command === "which" ? "/system/ffprobe\n" : "ffprobe version 6.0\n",
+			}) as never,
+	);
+	expect(() => getFfprobeBinaryPath("/custom/old-ffprobe")).toThrow("9.0.3 or newer");
+	expect(vi.mocked(spawnSync).mock.calls).toContainEqual([
+		"/custom/old-ffprobe",
+		["-version"],
+		expect.any(Object),
+	]);
+});
+
 it.each(["win32", "linux"])("checks codec versions before media processing on %s", (platform) => {
 	Object.defineProperty(process, "platform", { value: platform });
 	vi.mocked(spawnSync).mockImplementation(

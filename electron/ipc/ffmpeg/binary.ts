@@ -164,8 +164,9 @@ export function getFfmpegBinaryPath(): string {
 	]);
 }
 
-export function getFfprobeBinaryPath(): string {
+export function getFfprobeBinaryPath(preferredPath?: string): string {
 	return supportedCodecTool("ffprobe", [
+		preferredPath ?? null,
 		bundledCodecPath(loadFfprobeStatic()),
 		resolveSystemFfprobeBinaryPath(),
 	]);

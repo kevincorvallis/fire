@@ -1,3 +1,4 @@
+import { appendDiagnosticTail } from "../../native/nvidia-cuda-compositor/child-output.mjs";
 import type { ChildProcessByStdio } from "node:child_process";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -361,7 +362,7 @@ export function registerExportHandlers() {
 				void session.completionPromise.catch(() => undefined);
 
 				ffmpegProcess.stderr.on("data", (chunk: Buffer) => {
-					session.stderrOutput += chunk.toString();
+					session.stderrOutput = appendDiagnosticTail(session.stderrOutput, chunk);
 				});
 
 				nativeVideoExportSessions.set(sessionId, session);

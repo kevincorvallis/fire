@@ -1,3 +1,4 @@
+import { appendDiagnosticTail, createStructuredOutput } from "./child-output.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -171,20 +172,27 @@ function runAsync(command, args, options = {}) {
 			stdio: ["ignore", "pipe", "pipe"],
 			...options,
 		});
-		let stdout = "";
+		const stdoutCapture = createStructuredOutput(() => {
+			child.kill("SIGKILL");
+		});
 		let stderr = "";
 
 		child.stdout.on("data", (chunk) => {
-			stdout += chunk.toString();
+			stdoutCapture.append(chunk);
 		});
 		child.stderr.on("data", (chunk) => {
-			stderr += chunk.toString();
+			stderr = appendDiagnosticTail(stderr, chunk);
 		});
 		child.once("error", (error) => {
 			rejectPromise(new Error(`${command} failed to start: ${error.message}`));
 		});
 		child.once("close", (status, signal) => {
 			const elapsedMs = performance.now() - startedAt;
+			if (stdoutCapture.error) {
+				rejectPromise(stdoutCapture.error);
+				return;
+			}
+			const stdout = stdoutCapture.value;
 			if (status !== 0) {
 				const suffix = signal ? ` (signal ${signal})` : "";
 				rejectPromise(
@@ -229,7 +237,9 @@ function runWithProgress(command, args, progressOptions, options = {}) {
 			windowsHide: true,
 			...options,
 		});
-		let stdout = "";
+		const stdoutCapture = createStructuredOutput(() => {
+			child.kill("SIGKILL");
+		});
 		let stderr = "";
 		let lastEmittedPercentage = startPercentage;
 
@@ -250,11 +260,11 @@ function runWithProgress(command, args, progressOptions, options = {}) {
 		};
 
 		child.stdout.on("data", (chunk) => {
-			stdout += chunk.toString();
+			stdoutCapture.append(chunk);
 		});
 		child.stderr.on("data", (chunk) => {
 			const text = chunk.toString();
-			stderr += text;
+			stderr = appendDiagnosticTail(stderr, text);
 			maybeEmitProgress(text);
 		});
 		child.once("error", (error) => {
@@ -262,6 +272,11 @@ function runWithProgress(command, args, progressOptions, options = {}) {
 		});
 		child.once("close", (status, signal) => {
 			const elapsedMs = performance.now() - startedAt;
+			if (stdoutCapture.error) {
+				rejectPromise(stdoutCapture.error);
+				return;
+			}
+			const stdout = stdoutCapture.value;
 			if (status !== 0) {
 				const suffix = signal ? ` (signal ${signal})` : "";
 				rejectPromise(
@@ -615,7 +630,6 @@ async function runWithGpuMonitor(command, args, sampleIntervalMs) {
 	const samples = [];
 	const startedAt = performance.now();
 	const shouldSampleGpu = Number.isFinite(sampleIntervalMs) && sampleIntervalMs > 0;
-	let stdout = "";
 	let stderr = "";
 
 	const child = spawn(command, args, {
@@ -623,6 +637,9 @@ async function runWithGpuMonitor(command, args, sampleIntervalMs) {
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 	const priorityBoosted = raiseChildPriority(child, "native CUDA encoder");
+	const stdoutCapture = createStructuredOutput(() => {
+		child.kill("SIGKILL");
+	});
 
 	const collectSample = () => {
 		if (!shouldSampleGpu) {
@@ -630,6 +647,7 @@ async function runWithGpuMonitor(command, args, sampleIntervalMs) {
 		}
 		const sample = sampleGpu();
 		if (sample) {
+			if (samples.length >= 4096) samples.shift();
 			samples.push({
 				elapsedMs: Number((performance.now() - startedAt).toFixed(2)),
 				...sample,
@@ -640,21 +658,28 @@ async function runWithGpuMonitor(command, args, sampleIntervalMs) {
 	const interval = shouldSampleGpu ? setInterval(collectSample, sampleIntervalMs) : null;
 
 	child.stdout.on("data", (chunk) => {
-		stdout += chunk.toString();
+		stdoutCapture.append(chunk);
 	});
 	child.stderr.on("data", (chunk) => {
 		const text = chunk.toString();
-		stderr += text;
-		process.stderr.write(text);
+		stderr = appendDiagnosticTail(stderr, text);
+		if (!process.stderr.write(text)) {
+			child.stderr.pause();
+			process.stderr.once("drain", () => child.stderr.resume());
+		}
 	});
 
-	const status = await new Promise((resolve, reject) => {
-		child.on("error", reject);
-		child.on("close", resolve);
-	});
-	if (interval) {
-		clearInterval(interval);
+	let status;
+	try {
+		status = await new Promise((resolve, reject) => {
+			child.once("error", reject);
+			child.once("close", resolve);
+		});
+	} finally {
+		if (interval) clearInterval(interval);
 	}
+	if (stdoutCapture.error) throw stdoutCapture.error;
+	const stdout = stdoutCapture.value;
 	collectSample();
 
 	const elapsedMs = performance.now() - startedAt;
